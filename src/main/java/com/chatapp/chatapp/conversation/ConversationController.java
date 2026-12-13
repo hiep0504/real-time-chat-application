@@ -3,6 +3,8 @@ package com.chatapp.chatapp.conversation;
 import com.chatapp.chatapp.conversation.dto.CreatePrivateConversationRequest;
 import com.chatapp.chatapp.conversation.dto.CreateGroupConversationRequest;
 import com.chatapp.chatapp.conversation.dto.AddGroupMemberRequest;
+import com.chatapp.chatapp.conversation.dto.MarkAsReadRequest;
+import com.chatapp.chatapp.conversation.dto.ConversationResponse;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -42,17 +44,17 @@ public class ConversationController {
     }
 
     // 2. Lấy danh sách cuộc trò chuyện của mình
-    @GetMapping
-    public ResponseEntity<List<Conversation>> getMyConversations(
-            Authentication authentication
-    ) {
-        List<Conversation> conversations =
-                conversationService.getMyConversations(
+        @GetMapping
+        public ResponseEntity<List<ConversationResponse>> getMyConversations(
+                Authentication authentication
+        ) {
+        List<ConversationResponse> conversations =
+                conversationService.getMyConversationsWithUnreadCount(
                         authentication.getName()
                 );
 
         return ResponseEntity.ok(conversations);
-    }
+        }
 
     // 3. Xem chi tiết cuộc trò chuyện
     @GetMapping("/{id}")
@@ -196,6 +198,50 @@ public class ConversationController {
         }
     }
 
+        
+        @PatchMapping("/{id}/read")
+        public ResponseEntity<?> markAsRead(
+                Authentication authentication,
+                @PathVariable String id,
+                @RequestBody MarkAsReadRequest request
+        ) {
+        try {
+                Conversation conversation =
+                        conversationService.markAsRead(
+                                authentication.getName(),
+                                id,
+                                request.messageId()
+                        );
 
+                return ResponseEntity.ok(conversation);
+
+        } catch (IllegalArgumentException e) {
+                return ResponseEntity.badRequest()
+                        .body(e.getMessage());
+        }
+        }
+        @GetMapping("/{id}/unread-count")
+        public ResponseEntity<?> getUnreadCount(
+                Authentication authentication,
+                @PathVariable String id
+        ) {
+        try {
+                long unreadCount = conversationService.getUnreadCount(
+                        authentication.getName(),
+                        id
+                );
+
+                return ResponseEntity.ok(
+                        java.util.Map.of(
+                                "conversationId", id,
+                                "unreadCount", unreadCount
+                        )
+                );
+
+        } catch (IllegalArgumentException e) {
+                return ResponseEntity.status(404)
+                        .body(e.getMessage());
+        }
+        }
 
 }

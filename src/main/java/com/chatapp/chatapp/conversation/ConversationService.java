@@ -1,26 +1,53 @@
 package com.chatapp.chatapp.conversation;
 
+import com.chatapp.chatapp.block.BlockService;
 import com.chatapp.chatapp.user.User;
 import com.chatapp.chatapp.user.UserRepository;
+import com.chatapp.chatapp.message.Message;
+import com.chatapp.chatapp.message.MessageRepository;
+import com.chatapp.chatapp.conversation.dto.ConversationResponse;
 
 import org.springframework.stereotype.Service;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
+import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Update;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
 
 import java.util.List;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.HashMap;
+import java.util.Map;
 
 @Service
 public class ConversationService {
     private final ConversationRepository conversationRepository;
     private final UserRepository userRepository;
+    private final MongoTemplate mongoTemplate;
+    private final MessageRepository messageRepository;
+    private final SimpMessagingTemplate messagingTemplate;
+    private final BlockService blockService;
 
     public ConversationService(
             ConversationRepository conversationRepository,
-            UserRepository userRepository
+            UserRepository userRepository,
+                MongoTemplate mongoTemplate,
+                MessageRepository messageRepository,
+                SimpMessagingTemplate messagingTemplate,
+                BlockService blockService
     ) {
         this.conversationRepository = conversationRepository;
         this.userRepository = userRepository;
+        this.mongoTemplate = mongoTemplate;
+        this.messageRepository = messageRepository;
+        this.messagingTemplate = messagingTemplate;
+        this.blockService = blockService;
     }
 
     // 1. Tạo cuộc trò chuyện cá nhân
@@ -53,6 +80,9 @@ public class ConversationService {
                     "Cannot create a conversation with yourself"
             );
         }
+
+        // Kiểm tra Block theo cả hai chiều trước khi tạo hoặc trả về chat cũ
+        blockService.validateInteraction(currentUser.getId(), receiver.getId());
 
         // Kiểm tra cuộc trò chuyện đã tồn tại chưa
         List<Conversation> existingConversations =
@@ -455,4 +485,243 @@ public class ConversationService {
         conversationRepository.save(conversation);
     }
 
+    private static final DateTimeFormatter VN_FORMATTER =
+        DateTimeFormatter.ISO_OFFSET_DATE_TIME
+                .withZone(ZoneId.of("Asia/Ho_Chi_Minh"));
+
+
+        
+        public Conversation markAsRead(
+                String currentUserEmail,
+                String conversationId,
+                String messageId
+        ) {
+        if (messageId == null || messageId.isBlank()) {
+                throw new IllegalArgumentException(
+                        "Message ID is required"
+                );
+        }
+
+        User currentUser = userRepository
+                .findByEmail(currentUserEmail)
+                .orElseThrow(() ->
+                        new IllegalStateException("Current user not found")
+                );
+
+        String userId = currentUser.getId();
+
+        Message target = messageRepository.findById(messageId)
+                .orElseThrow(() ->
+                        new IllegalArgumentException("Message not found")
+                );
+
+        if (!conversationId.equals(target.getConversationId())
+                || target.isDeleted()
+                || target.getCreatedAt() == null) {
+                throw new IllegalArgumentException(
+                        "Invalid message for this conversation"
+                );
+        }
+
+        String readIdPath = "lastReadMessageId." + userId;
+        String readAtPath = "lastReadAt." + userId;
+        String createdPath =
+                "lastReadMessageCreatedAt." + userId;
+        String orderIdPath =
+                "lastReadMessageOrderId." + userId;
+
+        // Retry nếu có request khác cập nhật đồng thời
+        for (int attempt = 0; attempt < 10; attempt++) {
+
+                Conversation conversation = getConversationById(
+                        currentUserEmail,
+                        conversationId
+                );
+
+                String previousId =
+                        conversation.getLastReadMessageId() == null
+                                ? null
+                                : conversation.getLastReadMessageId()
+                                        .get(userId);
+
+                if (messageId.equals(previousId)) {
+                return conversation;
+                }
+
+                Instant previousTime = null;
+
+                if (conversation.getLastReadMessageCreatedAt()
+                        != null) {
+                previousTime =
+                        conversation.getLastReadMessageCreatedAt()
+                                .get(userId);
+                }
+
+                // Tương thích dữ liệu đã đọc trước khi thêm field mới
+                if (previousId != null && previousTime == null) {
+                Message previous = messageRepository
+                        .findById(previousId)
+                        .orElseThrow(() ->
+                                new IllegalStateException(
+                                        "Cannot resolve previous read position"
+                                )
+                        );
+
+                previousTime = previous.getCreatedAt();
+
+                if (previousTime == null) {
+                        throw new IllegalStateException(
+                                "Previous message has no createdAt"
+                        );
+                }
+                }
+
+                if (previousId != null) {
+                int comparison =
+                        target.getCreatedAt().compareTo(previousTime);
+
+                if (comparison < 0 ||
+                        (comparison == 0 &&
+                        messageId.compareTo(previousId) <= 0)) {
+                        return conversation;
+                }
+                }
+
+                // Điều kiện chỉ cho phép ghi nếu vị trí đọc
+                // vẫn giống lúc vừa kiểm tra
+                Query query = new Query(
+                        Criteria.where("_id").is(conversationId)
+                                .and("memberIds").is(userId)
+                                .and("deleted").is(false)
+                                .and(readIdPath).is(previousId)
+                );
+
+                Instant now = Instant.now();
+
+                Update update = new Update()
+                        .set(readIdPath, messageId)
+                        .set(readAtPath, now)
+                        .set(createdPath, target.getCreatedAt())
+                        .set(orderIdPath, messageId);
+
+                Conversation updated = mongoTemplate.findAndModify(
+                        query,
+                        update,
+                        FindAndModifyOptions.options().returnNew(true),
+                        Conversation.class
+                );
+
+                if (updated != null) {
+
+                Map<String, Object> event = Map.of(
+                        "event", "MESSAGE_READ",
+                        "conversationId", conversationId,
+                        "userId", userId,
+                        "messageId", messageId,
+                        "readAt", VN_FORMATTER.format(now)
+                );
+
+                messagingTemplate.convertAndSend(
+                        "/topic/conversations/" + conversationId,
+                        (Object) event
+                );
+
+                return updated;
+                }
+
+                // Nếu cập nhật thất bại do request khác ghi trước,
+                // đọc lại trạng thái và thử tiếp.
+        }
+
+        throw new IllegalStateException(
+                "Read position changed concurrently; please retry"
+        );
+        }
+        public long getUnreadCount(
+        String currentUserEmail,
+        String conversationId
+) {
+    // 1. Lấy user hiện tại
+    User currentUser = userRepository
+            .findByEmail(currentUserEmail)
+            .orElseThrow(() ->
+                    new IllegalStateException("Current user not found")
+            );
+
+    String userId = currentUser.getId();
+
+    // 2. Kiểm tra quyền truy cập conversation
+    Conversation conversation = conversationRepository
+            .findByIdAndMemberIdsContainingAndDeletedFalse(
+                    conversationId,
+                    userId
+            )
+            .orElseThrow(() ->
+                    new IllegalArgumentException(
+                            "Conversation not found or access denied"
+                    )
+            );
+
+    // 3. Lấy mốc đã đọc
+    Instant lastReadTime = conversation
+            .getLastReadMessageCreatedAt() == null
+            ? null
+            : conversation.getLastReadMessageCreatedAt().get(userId);
+
+    String lastReadId = conversation
+            .getLastReadMessageOrderId() == null
+            ? null
+            : conversation.getLastReadMessageOrderId().get(userId);
+
+    // 4. Chưa từng đọc: đếm tất cả tin nhắn của người khác
+    if (lastReadTime == null) {
+        return messageRepository
+                .countByConversationIdAndDeletedFalseAndSenderIdNot(
+                        conversationId,
+                        userId
+                );
+    }
+
+    // 5. Tạo điều kiện đếm tin nhắn chưa đọc
+    Criteria unreadCriteria = new Criteria().orOperator(
+            Criteria.where("createdAt").gt(lastReadTime),
+            new Criteria().andOperator(
+                    Criteria.where("createdAt").is(lastReadTime),
+                    Criteria.where("_id").gt(lastReadId)
+            )
+    );
+
+    Query query = new Query(
+            new Criteria().andOperator(
+                    Criteria.where("conversationId").is(conversationId),
+                    Criteria.where("deleted").is(false),
+                    Criteria.where("senderId").ne(userId),
+                    unreadCriteria
+            )
+    );
+
+    // 6. Đếm tin nhắn
+    return mongoTemplate.count(query, Message.class);
+        }
+
+        public List<ConversationResponse> getMyConversationsWithUnreadCount(
+                String currentUserEmail
+        ) {
+        List<Conversation> conversations =
+                getMyConversations(currentUserEmail);
+
+        return conversations.stream()
+                .map(conversation -> new ConversationResponse(
+                        conversation,
+                        getUnreadCount(
+                                currentUserEmail,
+                                conversation.getId()
+                        )
+                ))
+                .toList();
+        }
+
+
+
+        
 }

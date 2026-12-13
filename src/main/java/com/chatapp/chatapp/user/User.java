@@ -5,6 +5,7 @@ import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.LocalDateTime;
+import java.time.Instant;
 
 @Document(collection = "users")
 public class User {
@@ -19,6 +20,7 @@ public class User {
     private String avatar;
     private String status;
     private LocalDateTime createdAt;
+    private Instant lastSeen;
 
     public User() {
     }
@@ -87,5 +89,13 @@ public class User {
 
     public void setCreatedAt(LocalDateTime createdAt) {
         this.createdAt = createdAt;
+    }
+   
+    public Instant getLastSeen() {
+        return lastSeen;
+    }
+
+    public void setLastSeen(Instant lastSeen) {
+        this.lastSeen = lastSeen;
     }
 }

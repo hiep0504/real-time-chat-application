@@ -4,8 +4,8 @@ import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.Instant;
-
 import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.index.Indexed;
 
 @Document(collection = "messages")
 @CompoundIndex(
@@ -26,6 +26,9 @@ public class Message {
     private Instant createdAt;
     private Instant updatedAt;
     private boolean deleted;
+
+    @Indexed
+    private ReplyInfo replyTo;
 
     public Message() {
     }
@@ -127,5 +130,13 @@ public class Message {
 
     public void setDeleted(boolean deleted) {
         this.deleted = deleted;
+    }
+
+    public ReplyInfo getReplyTo() {
+        return replyTo;
+    }
+
+    public void setReplyTo(ReplyInfo replyTo) {
+        this.replyTo = replyTo;
     }
 }

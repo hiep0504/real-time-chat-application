@@ -1,49 +1,165 @@
-
 <!DOCTYPE html>
 <html lang="vi">
+
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
     <title>WebSocket Chat Test</title>
+
     <script src="https://cdn.jsdelivr.net/npm/@stomp/stompjs@7/bundles/stomp.umd.min.js"></script>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 850px;
+            margin: 30px auto;
+            padding: 0 20px;
+        }
+
+        textarea,
+        input {
+            box-sizing: border-box;
+            max-width: 100%;
+            padding: 8px;
+        }
+
+        button {
+            padding: 8px 14px;
+            margin: 5px 5px 5px 0;
+            cursor: pointer;
+        }
+
+        #messages {
+            background: #f4f4f4;
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            min-height: 180px;
+            max-height: 400px;
+            overflow: auto;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .online {
+            color: green;
+            font-weight: bold;
+        }
+
+        .offline {
+            color: red;
+            font-weight: bold;
+        }
+    </style>
 </head>
+
 <body>
+
     <h2>Spring Boot WebSocket Chat Test</h2>
 
-    <label>JWT Token:</label><br>
-    <textarea id="token" rows="4" cols="65"></textarea>
+    <label for="token">JWT Token:</label>
+    <br>
+    <textarea id="token" rows="4" cols="65" placeholder="Enter JWT token">
+    </textarea>
 
     <br><br>
 
-    <label>Conversation ID:</label><br>
-    <input id="conversationId" size="65">
+    <label for="conversationId">Conversation ID:</label>
+    <br>
+    <input id="conversationId" size="65" placeholder="Enter Conversation ID">
 
     <br><br>
 
     <button onclick="connect()">Connect</button>
     <button onclick="disconnect()">Disconnect</button>
 
-    <p id="status">Disconnected</p>
+    <p>
+        Status:
+        <span id="status" class="offline">Disconnected</span>
+    </p>
+    <p>
+        Unread Count:
+        <strong id="unreadCount">--</strong>
+    </p>
+
+    <hr>
+    <label for="replyToMessageId">
+        Reply To Message ID (Optional)
+    </label>
+
+    <input type="text" id="replyToMessageId" placeholder="Nhập ID tin nhắn muốn trả lời" />
+    <h3>Send Message</h3>
+
+    <label for="content">Message:</label>
+    <br>
+
+    <input id="content" size="55" placeholder="Enter message">
+
+    <button onclick="sendMessage()">Send</button>
+    <button onclick="sendTyping(true)">Start Typing</button>
+    <button onclick="sendTyping(false)">Stop Typing</button>
 
     <hr>
 
-    <label>Message:</label><br>
-    <input id="content" size="55">
-    <button onclick="sendMessage()">Send</button>
+    <h3>Received Messages & Presence Events</h3>
 
-    <h3>Received messages</h3>
+    <button onclick="clearMessages()">Clear Logs</button>
+
     <pre id="messages"></pre>
 
     <script>
+
         let client = null;
 
+        // ========================================
+        // LOG
+        // ========================================
+
         function log(message) {
-            document.getElementById("messages")
-                .textContent += message + "\n";
+            const messages =
+                document.getElementById("messages");
+
+            const time = new Date()
+                .toLocaleTimeString("vi-VN");
+
+            messages.textContent +=
+                "[" + time + "] " + message + "\n";
+
+            messages.scrollTop = messages.scrollHeight;
         }
 
+        function clearMessages() {
+            document.getElementById("messages")
+                .textContent = "";
+        }
+
+        // ========================================
+        // UPDATE CONNECTION STATUS
+        // ========================================
+
+        function updateStatus(connected) {
+            const status =
+                document.getElementById("status");
+
+            if (connected) {
+                status.textContent = "Connected";
+                status.className = "online";
+            } else {
+                status.textContent = "Disconnected";
+                status.className = "offline";
+            }
+        }
+
+        // ========================================
+        // CONNECT WEBSOCKET
+        // ========================================
+
         function connect() {
-            const token = document.getElementById("token")
-                .value.trim();
+
+            const token =
+                document.getElementById("token")
+                    .value.trim();
 
             const conversationId =
                 document.getElementById("conversationId")
@@ -60,6 +176,7 @@
             }
 
             client = new StompJs.Client({
+
                 brokerURL: "ws://localhost:8080/ws",
 
                 connectHeaders: {
@@ -68,47 +185,280 @@
 
                 reconnectDelay: 0,
 
+                debug: (message) => {
+                    console.debug("[STOMP]", message);
+                },
+
+                // ========================================
+                // ON CONNECT
+                // ========================================
+
                 onConnect: () => {
-                    document.getElementById("status")
-                        .textContent = "Connected";
+
+                    updateStatus(true);
 
                     log("STOMP connected");
+
+                    // ------------------------------------
+                    // SUBSCRIBE CONVERSATION
+                    // ------------------------------------
 
                     client.subscribe(
                         "/topic/conversations/" + conversationId,
                         (message) => {
-                            const data = JSON.parse(message.body);
 
-                            log(
-                                "Received: " +
-                                JSON.stringify(data, null, 2)
-                            );
+                            try {
+
+                                const data = JSON.parse(message.body);
+
+                                log(
+                                    "[CHAT] Received:\n" +
+                                    JSON.stringify(data, null, 2)
+                                );
+
+                                // Có sự kiện đánh dấu đã đọc
+                                if (data.event === "MESSAGE_READ") {
+
+                                    loadUnreadCount();
+
+                                    // Có tin nhắn bị xóa
+                                } else if (data.event === "MESSAGE_DELETED") {
+
+                                    loadUnreadCount();
+
+                                    // Có tin nhắn mới
+                                } else if (!data.event && data.id && data.senderId) {
+
+                                    loadUnreadCount();
+                                }
+
+                            } catch (error) {
+
+                                log(
+                                    "[CHAT] Invalid JSON: " +
+                                    message.body
+                                );
+                            }
                         }
-                    );
-                },
 
-                onStompError: (frame) => {
-                    document.getElementById("status")
-                        .textContent = "STOMP error";
+                    );
+
+                    // Lấy số tin nhắn chưa đọc khi vừa kết nối
+                    loadUnreadCount();
 
                     log(
-                        "STOMP error: " +
-                        (frame.headers.message || frame.body)
+                        "Subscribed to conversation: " +
+                        conversationId
+                    );
+
+                    // ------------------------------------
+                    // SUBSCRIBE PRESENCE
+                    // ------------------------------------
+
+                    client.subscribe(
+                        "/topic/presence",
+                        (message) => {
+
+                            try {
+
+                                const data =
+                                    JSON.parse(message.body);
+
+                                log(
+                                    "[PRESENCE] Event:\n" +
+                                    JSON.stringify(data, null, 2)
+                                );
+
+                                // USER ONLINE
+                                if (data.event === "USER_ONLINE") {
+
+                                    log(
+                                        "🟢 User ONLINE: " +
+                                        data.userId
+                                    );
+                                }
+
+                                // USER OFFLINE
+                                if (data.event === "USER_OFFLINE") {
+
+                                    log(
+                                        "🔴 User OFFLINE: " +
+                                        data.userId
+                                    );
+
+                                    if (data.lastSeen) {
+
+                                        const lastSeen =
+                                            new Date(data.lastSeen);
+
+                                        log(
+                                            "Last Seen: " +
+                                            lastSeen.toLocaleString(
+                                                "vi-VN"
+                                            )
+                                        );
+                                    }
+                                }
+
+                            } catch (error) {
+
+                                log(
+                                    "[PRESENCE] Invalid JSON: " +
+                                    message.body
+                                );
+                            }
+                        }
+                    );
+                    // SUBSCRIBE PERSONAL NOTIFICATIONS
+                    client.subscribe(
+                        "/user/queue/notifications",
+                        (message) => {
+
+                            try {
+
+                                const data = JSON.parse(message.body);
+
+                                log(
+                                    "[NOTIFICATION] Received:\n" +
+                                    JSON.stringify(data, null, 2)
+                                );
+
+                            } catch (error) {
+
+                                log(
+                                    "[NOTIFICATION] Invalid JSON: " +
+                                    message.body
+                                );
+                            }
+                        }
+                    );
+
+                    log("Subscribed to /user/queue/notifications");
+                    // SUBSCRIBE WEBSOCKET ERRORS
+                    client.subscribe(
+                        "/user/queue/errors",
+                        (message) => {
+                            try {
+                                const data = JSON.parse(message.body);
+
+                                log("[ERROR] " + (data.message || "Invalid request"));
+
+                            } catch (error) {
+                                log("[ERROR] Invalid JSON: " + message.body);
+                            }
+                        }
+                    );
+
+                    log("Subscribed to /user/queue/errors");
+                    // ========================================
+                    // SUBSCRIBE FRIENDSHIP EVENTS
+                    // ========================================
+
+                    client.subscribe(
+                        "/user/queue/friendships",
+                        (message) => {
+                            try {
+                                const data = JSON.parse(message.body);
+
+                                log(
+                                    "[FRIENDSHIP] Received:\n" +
+                                    JSON.stringify(data, null, 2)
+                                );
+
+                            } catch (error) {
+                                log("[FRIENDSHIP] Invalid JSON: " + message.body);
+                            }
+                        }
+                    );
+
+                    log("Subscribed to /user/queue/friendships");
+
+                    // SUBSCRIBE TYPING INDICATOR
+                    client.subscribe(
+                        "/topic/conversations/" + conversationId + "/typing",
+                        (message) => {
+                            try {
+                                const data = JSON.parse(message.body);
+                                log("[TYPING] Received:\n" + JSON.stringify(data, null, 2));
+                                log(data.username + (data.typing
+                                    ? " is typing..." : " stopped typing"));
+                            } catch (error) {
+                                log("[TYPING] Invalid JSON: " + message.body);
+                            }
+                        }
+                    );
+                    log("Subscribed to typing topic");
+
+                    log(
+                        "Subscribed to /topic/presence"
                     );
                 },
 
+                // ========================================
+                // STOMP ERROR
+                // ========================================
+
+                onStompError: (frame) => {
+                    updateStatus(false);
+
+                    log("STOMP ERROR");
+                    log("Message: " + (frame.headers.message || "(empty)"));
+                    log("Body: " + (frame.body || "(empty)"));
+
+                    console.error("STOMP error:", frame);
+                },
+
+                // ========================================
+                // WEBSOCKET ERROR
+                // ========================================
+
                 onWebSocketError: (error) => {
+
                     log("WebSocket connection error");
+
                     console.error(error);
                 },
 
-                onWebSocketClose: () => {
-                    document.getElementById("status")
-                        .textContent = "Disconnected";
+                // ========================================
+                // WEBSOCKET CLOSED
+                // ========================================
+
+                onWebSocketClose: (event) => {
+                    updateStatus(false);
+
+                    log("WebSocket disconnected");
+                    log("Close code: " + event.code);
+                    log("Close reason: " + (event.reason || "(empty)"));
+                    log("Was clean: " + event.wasClean);
+
+                    console.error("WebSocket closed:", event);
                 }
+
             });
 
             client.activate();
+        }
+
+        // ========================================
+        // SEND MESSAGE
+        // ========================================
+
+        function sendTyping(typing) {
+            if (!client || !client.connected) {
+                alert("Connect first");
+                return;
+            }
+            const conversationId = document
+                .getElementById("conversationId").value.trim();
+            if (!conversationId) {
+                alert("Enter Conversation ID");
+                return;
+            }
+            client.publish({
+                destination: "/app/chat.typing",
+                body: JSON.stringify({ conversationId, typing })
+            });
+            log("[TYPING] Sent: " + typing);
         }
 
         function sendMessage() {
@@ -117,39 +467,116 @@
                 return;
             }
 
-            const conversationId =
-                document.getElementById("conversationId")
-                    .value.trim();
+            const conversationId = document
+                .getElementById("conversationId").value.trim();
+            const content = document
+                .getElementById("content").value.trim();
+            const replyToMessageId = document
+                .getElementById("replyToMessageId").value.trim();
 
-            const content =
-                document.getElementById("content")
-                    .value.trim();
+            if (!conversationId) {
+                alert("Enter Conversation ID");
+                return;
+            }
 
             if (!content) {
                 alert("Message cannot be empty");
                 return;
             }
 
+            const payload = {
+                conversationId: conversationId,
+                content: content,
+                replyToMessageId: replyToMessageId || null
+            };
+
             client.publish({
                 destination: "/app/chat.send",
-                body: JSON.stringify({
-                    conversationId: conversationId,
-                    content: content
-                })
+                body: JSON.stringify(payload)
             });
 
-            log("Sent: " + content);
+            log("[CHAT] Sent: " + content);
+            log("[CHAT] Payload:\n" + JSON.stringify(payload, null, 2));
+
+            document.getElementById("content").value = "";
+            document.getElementById("replyToMessageId").value = "";
         }
 
-        function disconnect() {
+        // ========================================
+        // DISCONNECT
+        // ========================================
+
+        async function disconnect() {
+
             if (client) {
-                client.deactivate();
+
+                const currentClient = client;
+
                 client = null;
+
+                try {
+                    await currentClient.deactivate();
+                } catch (error) {
+                    console.error(error);
+                    log("Disconnect error");
+                }
             }
 
-            document.getElementById("status")
-                .textContent = "Disconnected";
+            updateStatus(false);
+
+            log("Disconnected manually");
         }
+        let unreadRequestId = 0;
+
+        async function loadUnreadCount() {
+
+            const requestId = ++unreadRequestId;
+
+            const token = document
+                .getElementById("token").value.trim();
+
+            const conversationId = document
+                .getElementById("conversationId").value.trim();
+
+            try {
+
+                const response = await fetch(
+                    "http://localhost:8080/api/conversations/"
+                    + conversationId + "/unread-count",
+                    {
+                        method: "GET",
+                        headers: {
+                            Authorization: "Bearer " + token
+                        }
+                    }
+                );
+
+                if (!response.ok) {
+                    throw new Error("HTTP " + response.status);
+                }
+
+                const data = await response.json();
+
+                // Bỏ qua response cũ nếu có request mới hơn
+                if (requestId !== unreadRequestId) {
+                    return;
+                }
+
+                document.getElementById("unreadCount")
+                    .textContent = data.unreadCount;
+
+                log("[UNREAD] Count: " + data.unreadCount);
+
+            } catch (error) {
+
+                if (requestId === unreadRequestId) {
+                    log("[UNREAD] Error: " + error.message);
+                }
+            }
+        }
+
     </script>
+
 </body>
+
 </html>

@@ -5,6 +5,9 @@ import org.springframework.data.mongodb.core.mapping.Document;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+
 
 @Document(collection = "conversations")
 public class Conversation {
@@ -35,6 +38,15 @@ public class Conversation {
 
     // Trạng thái xóa (false nếu chưa xóa, true nếu đã xóa)
     private boolean deleted = false;
+
+    // Thời điểm đọc cuối cùng của từng thành viên
+    private Map<String, Instant> lastReadAt = new HashMap<>();
+
+    private Map<String, String> lastReadMessageId = new HashMap<>();
+
+    private Map<String, Instant> lastReadMessageCreatedAt = new HashMap<>();
+
+    private Map<String, String> lastReadMessageOrderId = new HashMap<>();
 
     public Conversation() {
     }
@@ -125,5 +137,46 @@ public class Conversation {
 
     public void setDeleted(boolean deleted) {
         this.deleted = deleted;
+    }
+
+    public Map<String, Instant> getLastReadAt() {
+        return lastReadAt;
+    }
+
+    public void setLastReadAt(Map<String, Instant> lastReadAt) {
+        this.lastReadAt = lastReadAt != null
+                ? lastReadAt
+                : new HashMap<>();
+    }
+    public Map<String, String> getLastReadMessageId() {
+        return lastReadMessageId;
+    }
+
+    public void setLastReadMessageId(Map<String, String> lastReadMessageId) {
+        this.lastReadMessageId = lastReadMessageId != null
+                ? lastReadMessageId
+                : new HashMap<>();
+    }
+
+    public Map<String, Instant> getLastReadMessageCreatedAt() {
+        return lastReadMessageCreatedAt;
+    }
+
+    public void setLastReadMessageCreatedAt(Map<String, Instant> lastReadMessageCreatedAt) {
+        this.lastReadMessageCreatedAt = lastReadMessageCreatedAt != null
+                ? lastReadMessageCreatedAt
+                : new HashMap<>();
+    }
+    public Map<String, String> getLastReadMessageOrderId() {
+        return lastReadMessageOrderId;
+    }
+
+    public void setLastReadMessageOrderId(
+            Map<String, String> lastReadMessageOrderId
+    ) {
+        this.lastReadMessageOrderId =
+                lastReadMessageOrderId != null
+                        ? lastReadMessageOrderId
+                        : new HashMap<>();
     }
 }

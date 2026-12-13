@@ -16,48 +16,43 @@ public class ChatMediaController {
 
     private final ChatMediaService chatMediaService;
 
-    public ChatMediaController(
-            ChatMediaService chatMediaService
-    ) {
+    public ChatMediaController(ChatMediaService chatMediaService) {
         this.chatMediaService = chatMediaService;
     }
 
-    @PostMapping(
-            value = "/images",
-            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
-    )
+    @PostMapping(value = "/images", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<Message> sendImage(
             @PathVariable String conversationId,
             @RequestParam("file") MultipartFile file,
-            Authentication authentication
-    ) throws IOException {
+            @RequestParam(value = "replyToMessageId", required = false)
+            String replyToMessageId,
+            Authentication authentication) throws IOException {
 
         Message savedMessage = chatMediaService.sendImage(
                 authentication.getName(),
                 conversationId,
-                file
+                file,
+                replyToMessageId
         );
 
         return ResponseEntity.ok(savedMessage);
     }
 
-    @PostMapping(
-            value = "/files",
-            consumes = MediaType.MULTIPART_FORM_DATA_VALUE
-    )
+    @PostMapping(value = "/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<Message> uploadFile(
             @PathVariable String conversationId,
             @RequestParam("file") MultipartFile file,
-            Authentication authentication
-    ) throws IOException {
+            @RequestParam(value = "replyToMessageId", required = false)
+            String replyToMessageId,
+            Authentication authentication) throws IOException {
 
         Message message = chatMediaService.sendFile(
                 authentication.getName(),
                 conversationId,
-                file
+                file,
+                replyToMessageId
         );
 
         return ResponseEntity.ok(message);
     }
-
 }

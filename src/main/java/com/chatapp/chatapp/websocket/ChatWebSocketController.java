@@ -37,7 +37,8 @@ public class ChatWebSocketController {
         messageService.sendTextMessage(
                 principal.getName(),
                 request.conversationId(),
-                request.content()
+                request.content(),
+                request.replyToMessageId()
         );
     }
 }
